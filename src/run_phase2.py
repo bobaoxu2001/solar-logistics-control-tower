@@ -27,23 +27,14 @@ import inject_exceptions
 import load_database
 import load_phase2
 import build_phase2_docs
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 
-from common import DATA_PROCESSED, DOCS_DIR, PROJECT_ROOT, database_url, get_logger, load_config
+from common import DATA_PROCESSED, DOCS_DIR, create_project_engine, get_logger, load_config
+from phase_runner import count_records, run_steps
 
 log = get_logger("run_phase2")
 CLEAN = DATA_PROCESSED / "clean"
 OPER = DATA_PROCESSED / "operational"
-
-
-def _step(name, fn):
-    log.info("=" * 70)
-    log.info("STEP: %s", name)
-    log.info("=" * 70)
-    rc = fn()
-    if rc:
-        log.error("STEP FAILED (%s), rc=%s — aborting Phase 2", name, rc)
-        sys.exit(rc)
 
 
 def write_summary():
@@ -53,8 +44,8 @@ def write_summary():
 
     clean_tables = sorted(CLEAN.glob("*.csv"))
     oper_tables = sorted(OPER.glob("*.csv"))
-    clean_counts = {f.stem: sum(1 for _ in open(f, encoding="utf-8")) - 1 for f in clean_tables}
-    oper_counts = {f.stem: sum(1 for _ in open(f, encoding="utf-8")) - 1 for f in oper_tables}
+    clean_counts = {f.stem: count_records(f) for f in clean_tables}
+    oper_counts = {f.stem: count_records(f) for f in oper_tables}
 
     crit_fail = val[(val["severity"] == "CRITICAL") & (val["status"] == "FAIL")]
     any_fail = val[val["status"] == "FAIL"]
@@ -113,22 +104,26 @@ def main() -> int:
 
     # Ensure the Phase 1 staging table is present in the DB (fact_shipment's
     # lineage FK targets it). Idempotent — reloads stg_shipment from the CSV.
-    engine = create_engine(database_url(load_config()))
-    if "stg_shipment" not in inspect(engine).get_table_names():
-        _step("Load Phase 1 staging into database", load_database.main)
-
-    _step("Generate master data", generate_master_data.main)
-    _step("Generate enterprise facts", generate_enterprise_data.main)
-    _step("Validate clean baseline", validate_phase2.main)   # aborts on critical failure
-    _step("Inject controlled exceptions", inject_exceptions.main)
-    _step("Apply DDL + load operational dataset", load_phase2.main)
-    _step("Update Excel documentation", build_phase2_docs.main)
-
-    write_summary()
-    log.info("=" * 70)
-    log.info("PHASE 2 COMPLETE")
-    log.info("=" * 70)
-    return 0
+    cfg = load_config()
+    engine = create_project_engine(cfg)
+    try:
+        schema = None if engine.dialect.name == "sqlite" else cfg["database"]["schema"]
+        staged = inspect(engine).has_table("stg_shipment", schema=schema)
+    finally:
+        engine.dispose()
+    steps = []
+    if not staged:
+        steps.append(("Load Phase 1 staging into database", load_database.main))
+    steps.extend([
+        ("Generate master data", generate_master_data.main),
+        ("Generate enterprise facts", generate_enterprise_data.main),
+        ("Validate clean baseline", validate_phase2.main),
+        ("Inject controlled exceptions", inject_exceptions.main),
+        ("Apply DDL + load operational dataset", load_phase2.main),
+        ("Update Excel documentation", build_phase2_docs.main),
+        ("Write Phase 2 summary", write_summary),
+    ])
+    return run_steps(2, steps, log)
 
 
 if __name__ == "__main__":

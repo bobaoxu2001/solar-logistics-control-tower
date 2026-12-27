@@ -17,18 +17,9 @@ import reconcile_detection
 import validate_phase3
 from common import DATA_PROCESSED, create_project_engine, get_logger, load_config
 from gen_common import apply_ddl
+from phase_runner import run_steps
 
 log = get_logger("run_phase3")
-
-
-def _step(name, fn):
-    log.info("=" * 72)
-    log.info("STEP: %s", name)
-    log.info("=" * 72)
-    rc = fn()
-    if rc:
-        log.error("STEP FAILED (%s), rc=%s — aborting Phase 3", name, rc)
-        raise RuntimeError(f"Phase 3 step failed: {name} (rc={rc})")
 
 
 def confirm_prerequisites() -> int:
@@ -63,24 +54,19 @@ def apply_root_cause_sql() -> int:
 
 
 def main() -> int:
-    try:
-        _step("Confirm Phase 1 and Phase 2 outputs", confirm_prerequisites)
-        _step("Build portable shipment analytics base", build_analytics_base.main)
-        _step("Apply core Phase 3 SQL, seed configuration, and detect exceptions", load_phase3.main)
-        _step("Reconcile detections to manifest (critical gate)", reconcile_detection.main)
-        _step("Build carrier and lane scorecards", build_scorecards.main)
-        _step("Apply root-cause evidence SQL", apply_root_cause_sql)
-        _step("Generate root-cause case-study outputs", build_root_cause_outputs.main)
-        _step("Build Power BI views and export reporting tables", export_reporting_tables.main)
-        _step("Generate Excel KPI pack", build_excel_kpi_pack.main)
-        _step("Update Phase 3 documentation", build_phase3_docs.main)
-        _step("Run Phase 3 validation gate", validate_phase3.main)
-    except RuntimeError:
-        return 1
-    log.info("=" * 72)
-    log.info("PHASE 3 COMPLETE")
-    log.info("=" * 72)
-    return 0
+    return run_steps(3, [
+        ("Confirm Phase 1 and Phase 2 outputs", confirm_prerequisites),
+        ("Build portable shipment analytics base", build_analytics_base.main),
+        ("Apply core Phase 3 SQL, seed configuration, and detect exceptions", load_phase3.main),
+        ("Reconcile detections to manifest (critical gate)", reconcile_detection.main),
+        ("Build carrier and lane scorecards", build_scorecards.main),
+        ("Apply root-cause evidence SQL", apply_root_cause_sql),
+        ("Generate root-cause case-study outputs", build_root_cause_outputs.main),
+        ("Build Power BI views and export reporting tables", export_reporting_tables.main),
+        ("Generate Excel KPI pack", build_excel_kpi_pack.main),
+        ("Update Phase 3 documentation", build_phase3_docs.main),
+        ("Run Phase 3 validation gate", validate_phase3.main),
+    ], log)
 
 
 if __name__ == "__main__":

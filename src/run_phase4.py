@@ -15,19 +15,11 @@ import validate_dashboard_outputs
 import validate_excel_kpi_pack
 import validate_phase4
 from common import DATA_PROCESSED, PROJECT_ROOT, get_logger
+from phase_runner import run_steps
 
 log = get_logger("run_phase4")
 BASELINE_COMMIT = "eb67a80"
 HASH_MANIFEST = PROJECT_ROOT / "documentation" / "phase4_artifact_hashes.csv"
-
-
-def step(name, function) -> None:
-    log.info("=" * 72)
-    log.info("STEP: %s", name)
-    log.info("=" * 72)
-    result = function()
-    if result not in (None, 0):
-        raise RuntimeError(f"Phase 4 step failed: {name} (rc={result})")
 
 
 def verify_repository() -> int:
@@ -115,20 +107,14 @@ def idempotency_gate() -> int:
 
 
 def main() -> int:
-    try:
-        step("Verify repository baseline", verify_repository)
-        step("Confirm or rebuild Phase 3 outputs", ensure_phase3)
-        step("Generate dashboard, chart, and diagram artifacts", generation_pass)
-        step("Repeat generation and compare artifact hashes", idempotency_gate)
-        step("Update Phase 4 summary", build_phase4_docs.main)
-        step("Run Phase 4 validation gate", validate_phase4.main)
-    except RuntimeError as exc:
-        log.error("%s", exc)
-        return 1
-    log.info("=" * 72)
-    log.info("PHASE 4 COMPLETE")
-    log.info("=" * 72)
-    return 0
+    return run_steps(4, [
+        ("Verify repository baseline", verify_repository),
+        ("Confirm or rebuild Phase 3 outputs", ensure_phase3),
+        ("Generate dashboard, chart, and diagram artifacts", generation_pass),
+        ("Repeat generation and compare artifact hashes", idempotency_gate),
+        ("Update Phase 4 summary", build_phase4_docs.main),
+        ("Run Phase 4 validation gate", validate_phase4.main),
+    ], log)
 
 
 if __name__ == "__main__":
